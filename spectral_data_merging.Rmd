@@ -1,0 +1,1274 @@
+---
+title: "Spectral data merging script"
+author: "Misha"
+date: "2025-07-03"
+output:
+  word_document: default
+  pdf_document: default
+  html_document: default
+editor_options:
+  chunk_output_type: console
+---
+
+
+
+The spectral data used here is all in .txt format. The raw output of the spectrometer being a .sed format that cannot be directly processed by R, a preemptive conversion script was applied on the raw dataset. In our case it was written in batch for the computer being used was under a Windows OS but it can be done otherwise.
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r packages}
+library(anyLib)
+anyLib(c("tidyverse", "pls", "ggplot2", "RCurl", "prospectr", "signal", "rrBLUP", "sommer", "apercu", "FactoMineR", "lme4", "data.table", "cowplot","adegenet"))
+
+```
+
+(All text refers to the code block below it)
+This first block allows us to compile all the names of the .txt files. These names, that are stored in the "files" objects (n being the number of the spectral acquisition wave), will be used to reach each individual file in the path we set. The "path" objects define specific paths to each folder containing the spectral data. 
+In this block we also define the functions that will allow us to create lists containing all the individual spectral files for each wave. They are specific to each wave."read_spectra3" and "read_spectra32" are two different functions defined for wave 3. The files of this wave have a variable number of columns between 2 and 3. The first function allows to ignore the extra column and retrieve only the wavelength column and the reflectance column. The second retrieves all columns in the file and is intended for files that have two columns (wavelengh and reflectance) like the other files.
+In fine, we define 6 "file" objects, 6 "path" objects and 7 "read_spectra" functions.
+
+```{r setup path and file list}
+path1 = file.path("C:","Users","beloglazov","Documents","Stage_3A","data_analyse","NIRS_bacs","Fauche_2025-03-13\\", fsep = "\\")
+path2 = file.path("C:","Users","beloglazov","Documents","Stage_3A","data_analyse","NIRS_bacs","Fauche_2025-04-01\\", fsep = "\\")
+path3 = file.path("C:","Users","beloglazov","Documents","Stage_3A","data_analyse","NIRS_bacs","Fauche_2025-20-05\\", fsep = "\\")
+path4 = file.path("C:","Users","beloglazov","Documents","Stage_3A","data_analyse","NIRS_bacs","luz_fauche1\\", fsep = "\\")
+path5 = file.path("C:","Users","beloglazov","Documents","Stage_3A","data_analyse","NIRS_bacs","luz_fauche2\\", fsep = "\\")
+path6 = file.path("C:","Users","beloglazov","Documents","Stage_3A","data_analyse","NIRS_bacs","luz_fauche3\\", fsep = "\\")
+
+files1<- list.files(path1, pattern = ".txt") 
+files2<- list.files(path2, pattern = ".txt") 
+files3<- list.files(path3, pattern = ".txt")
+files4<- list.files(path4, pattern = ".txt")
+files5<- list.files(path5, pattern = ".txt")
+files6<- list.files(path6, pattern = ".txt")
+
+
+
+
+read_spectra1 <- function(file) {
+  dt <- fread(paste0(path1,"\\",file), col.names = c("Wvl", file))  # Renomme la colonne Reflect par le nom du fichier
+  setnames(dt, old = file, new = sub("\\.txt", "", file))  # Supprime l'extension du nom de fichier
+  return(dt)
+}
+
+read_spectra2 <- function(file) {
+  dt <- fread(paste0(path2,"\\",file), col.names = c("Wvl", file))  # Renomme la colonne Reflect par le nom du fichier
+  setnames(dt, old = file, new = sub("\\.txt", "", file))  # Supprime l'extension du nom de fichier
+  return(dt)
+}
+
+read_spectra3 <- function(file) {
+  dt <- fread(paste0(path3,"\\",file))
+  dt <- dt[,-2]
+  names(dt) <- c("Wvl", file) # Renomme la colonne Reflect par le nom du fichier
+  setnames(dt, old = file, new = sub("\\.txt", "", file))# Supprime l'extension du nom de fichier
+  print(file)
+  return(dt)
+}
+
+read_spectra32 <- function(file) {
+  dt <- fread(paste0(path3,"\\",file))
+  names(dt) <- c("Wvl", file) # Renomme la colonne Reflect par le nom du fichier
+  setnames(dt, old = file, new = sub("\\.txt", "", file))# Supprime l'extension du nom de fichier
+  print(file)
+  return(dt)
+}
+
+read_spectra4 <- function(file) {
+  dt <- fread(paste0(path4,"\\",file), col.names = c("Wvl", file))  # Renomme la colonne Reflect par le nom du fichier
+  setnames(dt, old = file, new = sub("\\.txt", "", file))  # Supprime l'extension du nom de fichier
+  return(dt)
+}
+
+read_spectra5 <- function(file) {
+   dt <- fread(paste0(path5,"\\",file))
+  dt <- dt[,-2]
+  names(dt) <- c("Wvl", file) # Renomme la colonne Reflect par le nom du fichier
+  setnames(dt, old = file, new = sub("\\.txt", "", file))  # Supprime l'extension du nom de fichier
+  return(dt)
+}
+
+read_spectra6 <- function(file) {
+  dt <- fread(paste0(path6,"\\",file))
+  dt <- dt[,-2]
+  names(dt) <- c("Wvl", file)  # Renomme la colonne Reflect par le nom du fichier
+  setnames(dt, old = file, new = sub("\\.txt", "", file))  # Supprime l'extension du nom de fichier
+  return(dt)
+}
+
+```
+
+In this block, we create the actual lists (as "list_dt" lists) using the "read_spectra" functions. Several distinct lists are created for wave 3 in order to account for the different column numbers. functions "read_spectra3" and "read_spectra32" are applied accordingly. The different lists for wave 3 are eventually appended into one.
+Afterwards, we merge all the files in each list into one dataframe using a locally defined function as "merged_dt" dataframes. Their row names are set to the wavelength and then they're transposed so as to have rows as individuals. After conversion into dataframes, the spectral data's row names are corrected so that they have a standardized structure within each "merged_dt" file. The usual structure for wheat spectra is:
+
+"EPO_bacs_ble1(or 2 or 3)_bac1_colonne1_00000"
+or
+"EPO_bacs_luz1(or 2 or 3)_bac1_colonne2_00000"
+
+For alfalfa spectra the structure is:
+
+"Spectres_bacs_luzerne_seche(or 2 or 3)_bac1_colonne2_00000"
+
+The row names contain the information on the position of each individual within the experiment. This information will be retrieved in a later block. The corrections are therefore important because they allow easy manipulation of the row names and thus extraction of parts of the name.
+The last operation is the conversion of the dataframes into matrices to facilitate later calculations.
+
+```{r setup full spectral file}
+#create two lists of files ie all individual leaf spectra
+list_dt1 <- lapply(files1, read_spectra1)
+list_dt2 <- lapply(files2, read_spectra2)
+list_dt3a <- lapply(files3[1:3555], read_spectra3)
+list_dt3b <- lapply(files3[3556:3587], read_spectra32)
+list_dt3c <- lapply(files3[3588:3651], read_spectra3)
+list_dt3d <- lapply(files3[3652:3972], read_spectra32)
+list_dt3e <- lapply(files3[3973:4485], read_spectra3)
+list_dt3 <- append(list_dt3a, list_dt3b)
+list_dt3 <- append(list_dt3,list_dt3c)
+list_dt3 <- append(list_dt3, list_dt3d)
+list_dt3 <- append(list_dt3, list_dt3e)
+names(list_dt3) <- files3
+list_dt4 <- lapply(files4, read_spectra4)
+list_dt5 <- lapply(files5, read_spectra5)
+list_dt6 <- lapply(files6, read_spectra6)
+
+# Fusion des data.tables par la colonne "Wvl" (longueur d'onde)
+merged_dt1 <- Reduce(function(x, y) merge(x, y, by = "Wvl", all = TRUE), list_dt1)
+merged_dt2 <- Reduce(function(x, y) merge(x, y, by = "Wvl", all = TRUE), list_dt2)
+merged_dt3 <- Reduce(function(x, y) merge(x, y, by = "Wvl", all = TRUE), list_dt3)
+
+
+merged_dt4 <- Reduce(function(x, y) merge(x, y, by = "Wvl", all = TRUE), list_dt4)
+merged_dt5 <- Reduce(function(x, y) merge(x, y, by = "Wvl", all = TRUE), list_dt5)
+merged_dt6 <- Reduce(function(x, y) merge(x, y, by = "Wvl", all = TRUE), list_dt6)
+
+# Transformation en data.frame avec les longueurs d’onde comme noms de lignes
+merged_dt1=merged_dt1 %>% column_to_rownames("Wvl")
+merged_dt2=merged_dt2 %>% column_to_rownames("Wvl")
+merged_dt3=merged_dt3 %>% column_to_rownames("Wvl")
+merged_dt4=merged_dt4 %>% column_to_rownames("Wvl")
+merged_dt5=merged_dt5 %>% column_to_rownames("Wvl")
+merged_dt6=merged_dt6 %>% column_to_rownames("Wvl")
+# Transposition : lignes = échantillons, colonnes = longueurs d’onde
+merged_dt1=t(merged_dt1)
+merged_dt2=t(merged_dt2)
+merged_dt3=t(merged_dt3)
+merged_dt4=t(merged_dt4)
+merged_dt5=t(merged_dt5)
+merged_dt6=t(merged_dt6)
+# Conversion en data.frame
+merged_dt1=as.data.frame(merged_dt1)
+merged_dt2=as.data.frame(merged_dt2)
+merged_dt3=as.data.frame(merged_dt3)
+merged_dt4=as.data.frame(merged_dt4)
+merged_dt5=as.data.frame(merged_dt5)
+merged_dt6=as.data.frame(merged_dt6)
+merged_dt4b <- merged_dt4
+# Correction des artefacts dans les noms des lignes
+rownames(merged_dt1)=str_replace_all(rownames(merged_dt1),pattern = "bacs",replacement = "bac")
+
+rownames(merged_dt2)=str_replace_all(rownames(merged_dt2),pattern = "bacs",replacement = "bac")
+
+rownames(merged_dt3)=str_replace_all(rownames(merged_dt3),pattern = "5EPO",replacement = "EPO")
+rownames(merged_dt3)=str_replace_all(rownames(merged_dt3),pattern = "bacs",replacement = "bac")
+rownames(merged_dt3)=str_replace_all(rownames(merged_dt3),pattern = "_true_",replacement = "_t")
+
+
+rownames(merged_dt4)=str_replace_all(rownames(merged_dt4),pattern = "bacs",replacement = "bac")
+rownames(merged_dt4)=str_replace_all(rownames(merged_dt4),pattern = "Spectes",replacement = "Spectres")
+rownames(merged_dt4)=str_replace_all(rownames(merged_dt4),pattern = "luzerne_bac10_colonne20",replacement = "luzerne_seche_bac10_colonne20")
+
+rownames(merged_dt5)=str_replace_all(rownames(merged_dt5),pattern = "bacs",replacement = "bac")
+rownames(merged_dt5)=str_replace_all(rownames(merged_dt5),pattern = "seches",replacement = "seches2")
+rownames(merged_dt5)=str_replace_all(rownames(merged_dt5),pattern = "seches22",replacement = "seches2")
+
+rownames(merged_dt6)=str_replace_all(rownames(merged_dt6),pattern = "bacs",replacement = "bac")
+rownames(merged_dt6)=str_replace_all(rownames(merged_dt6),pattern = "seche3",replacement = "seches3")
+rownames(merged_dt6)=str_replace_all(rownames(merged_dt6),pattern = "__",replacement = "_")
+rownames(merged_dt6)=str_replace_all(rownames(merged_dt6),pattern = "colonnes",replacement = "colonne")
+rownames(merged_dt6)=str_replace_all(rownames(merged_dt6),pattern = "seches33",replacement = "seches3")
+
+# Conversion en matrice pour faciliter les calculs numériques
+merged_dt_mat1=as.matrix(merged_dt1)
+merged_dt_mat2=as.matrix(merged_dt2)
+merged_dt_mat3=as.matrix(merged_dt3)
+merged_dt_mat4=as.matrix(merged_dt4)
+merged_dt_mat5=as.matrix(merged_dt5)
+merged_dt_mat6=as.matrix(merged_dt6)
+```
+
+In this block we extract parts of the rox names in each "merged_dt" in order to explicitly create position info columns (Bac, Ligne, Colonne) in each "merged_dt". The transformations are different in each case because of certain discrepancies in the naming of the files during the data acquisition.
+
+```{r adding Bac Ligne Colonne to dfs 1 through 6 and creating IDs}
+##Merged_dt1
+#adding the "Bac" column
+merged_dt1[grep(pattern = "luz",rownames(merged_dt1)),"Bac"]=str_split(str_split(rownames(merged_dt1[grep(pattern = "luz",rownames(merged_dt1)),]),"luz_bac",simplify = T)[,2],"_",simplify = T)[,1]
+merged_dt1[grep(pattern = "ble",rownames(merged_dt1)),"Bac"]=str_split(str_split(rownames(merged_dt1[grep(pattern = "ble",rownames(merged_dt1)),]),"ble_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+merged_dt1$Colonne=str_split(str_split(rownames(merged_dt1),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+merged_dt1$Ligne=as.factor(str_sub(str_split(rownames(merged_dt1),"_",simplify = T)[,6],-2,-1))
+levels(merged_dt1$Ligne)<-1:16
+merged_dt1$ID <- paste0(merged_dt1$Bac,"_",merged_dt1$Ligne,"_", merged_dt1$Colonne)
+
+##Merged_dt2#################################################################################
+#adding the "Bac" column
+merged_dt2[grep(pattern = "luz2",rownames(merged_dt2)),"Bac"]=str_split(str_split(rownames(merged_dt2[grep(pattern = "luz",rownames(merged_dt2)),]),"luz2_bac",simplify = T)[,2],"_",simplify = T)[,1]
+merged_dt2[grep(pattern = "ble",rownames(merged_dt2)),"Bac"]=str_split(str_split(rownames(merged_dt2[grep(pattern = "ble",rownames(merged_dt2)),]),"ble2_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+merged_dt2$Colonne=str_split(str_split(rownames(merged_dt2),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+merged_dt2$Ligne=as.factor(str_sub(str_split(rownames(merged_dt2),"_",simplify = T)[,6],-2,-1))
+levels(merged_dt2$Ligne)<-1:17
+merged_dt2 = merged_dt2[which(merged_dt2$Ligne != 17),]
+merged_dt2$ID <- paste0(merged_dt2$Bac,"_",merged_dt2$Ligne,"_", merged_dt2$Colonne)
+
+##Merged_dt3#################################################################################
+#adding the "Bac" column
+merged_dt3[grep(pattern = "luz",rownames(merged_dt3)),"Bac"]=str_split(str_split(rownames(merged_dt3[grep(pattern = "luz",rownames(merged_dt3)),]),"luz3_bac",simplify = T)[,2],"_",simplify = T)[,1]
+merged_dt3[grep(pattern = "ble",rownames(merged_dt3)),"Bac"]=str_split(str_split(rownames(merged_dt3[grep(pattern = "ble",rownames(merged_dt3)),]),"ble3_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+merged_dt3$Colonne=str_split(str_split(rownames(merged_dt3),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+
+merged_dt3c <- merged_dt3 
+merged_dt3c <- merged_dt3c[!is.na(merged_dt3c$Bac),]
+merged_dt3c$Ligne <- droplevels(merged_dt3c$Ligne)
+levels(merged_dt3c$Ligne) <- 1:19
+merged_dt3c$Ligne <- as.numeric(merged_dt3c$Ligne)
+merged_dt3c <- merged_dt3c[which(merged_dt3c$Ligne<17),]
+merged_dt3c$test <- paste0(merged_dt3c$Bac,str_split(rownames(merged_dt3c),"_",simplify = T)[,5], str_sub(str_split(rownames(merged_dt3c),"_",simplify = T)[,6],1,2))
+merged_dt3c <- merged_dt3c[which(merged_dt3c$test != "20colonne500"),]
+merged_dt3 <- merged_dt3c[which(merged_dt3c$test != "20colonne600"),]
+merged_dt3 <- merged_dt3[,1:2154]
+merged_dt3$ID <- paste0(merged_dt3$Bac,"_",merged_dt3$Ligne,"_", merged_dt3$Colonne)
+
+
+##Merged_dt4#################################################################################
+#adding the "Bac" column
+merged_dt4[grep(pattern = "luz",rownames(merged_dt4)),"Bac"]=str_split(str_split(rownames(merged_dt4[grep(pattern = "luz",rownames(merged_dt4)),]),"seche_bac",simplify = T)[,2],"_",simplify = T)[,1]
+  
+
+#adding the "Ligne" and "Colonne" columns
+merged_dt4$Colonne=str_split(str_split(rownames(merged_dt4),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+merged_dt4$Ligne=as.factor(str_sub(str_split(rownames(merged_dt4),"_",simplify = T)[,7],-2,-1))
+levels(merged_dt4$Ligne) <-1:16
+merged_dt4$ID <- paste0(merged_dt4$Bac,"_",merged_dt4$Ligne,"_", merged_dt4$Colonne)
+
+
+##Merged_dt5#################################################################################
+#adding the "Bac" column
+merged_dt5[grep(pattern = "luz",rownames(merged_dt5)),"Bac"]=str_split(str_split(rownames(merged_dt5[grep(pattern = "luz",rownames(merged_dt5)),]),"seches2_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+merged_dt5$Colonne=str_split(str_split(rownames(merged_dt5),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+merged_dt5$Ligne=as.factor(str_sub(str_split(rownames(merged_dt5),"_",simplify = T)[,7],-2,-1))
+merged_dt5 = merged_dt5[which(merged_dt5$Ligne != 16),]
+merged_dt5 = merged_dt5[which(merged_dt5$Ligne != 17),]
+levels(merged_dt5$Ligne)<-1:16
+merged_dt5$ID <- paste0(merged_dt5$Bac,"_",merged_dt5$Ligne,"_", merged_dt5$Colonne)
+
+##Merged_dt6################################################################################
+#adding the "Bac" column
+merged_dt6[grep(pattern = "luz",rownames(merged_dt6)),"Bac"]=str_split(str_split(rownames(merged_dt6[grep(pattern = "luz",rownames(merged_dt6)),]),"seches3_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+
+#adding the "Ligne" and "Colonne" columns
+merged_dt6$Colonne=str_split(str_split(rownames(merged_dt6),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+merged_dt6$Ligne=as.factor(str_sub(str_split(rownames(merged_dt6),"_",simplify = T)[,7],-2,-1))
+levels(merged_dt6$Ligne)<-1:16
+merged_dt6 = merged_dt2[which(merged_dt6$Ligne != 17 ),]
+merged_dt6 = merged_dt2[which(merged_dt6$Ligne != "2)" ),]
+merged_dt6$Ligne <- droplevels(merged_dt6$Ligne)
+merged_dt6$ID <- paste0(merged_dt6$Bac,"_",merged_dt6$Ligne,"_", merged_dt6$Colonne)
+
+```
+
+Instead of being in % of recieved light, the reflectance of a part of the dataset was in a unit comprised between 0 and 1. These were corrected into %. These discrepancies had been noticed in the visualisation of the spectra.
+
+```{r correct the units:marged_dt3 and merged_dt5: from [0,1] to %}
+merged_dt3d <- merged_dt3
+merged_dt3d[,1:2151] <- merged_dt3d[,1:2151]*100 
+merged_dt5b <- merged_dt5[,1:2151]*100
+```
+
+The next two blocks are dedicated to filtering the wheat spectral data. A decision was made to consider only the individuals on which all phenotypes were measured (except seed weight that was only done partially). Thus, all plants that otherwise have at least one NA value were excluded from the phenotype data. For consistency purposes, the spectra of these individuals were also removed from the spectral matrices. It was only done so in the wheat spectra for the traits that we study are primarily wheat traits. 
+In this process, we chose to filter by heading date, "Date_epiaison", as the trait being NA signifies that all subsequent traits are NA. There were no individuals carrying a NA elsewhere and not having a NA for this trait, ie. all individuals that have at least one NA in their data have a NA for "Date_epiaison".
+
+After these two blocks, we have three "merged_dtnf" files that are the filtered datasets for waves 1, 2 and 3 (n = [1,2,3]).
+
+```{r import wheat phenotypes for NA correction}
+phenopath = file.path("C:","Users","beloglazov","Documents","Stage_3A","data_analyse", fsep = "\\")
+
+pheno_NA <- read.csv(paste0(phenopath, "//", "Données_phénotypiques_ble_prétraitées.csv"))
+```
+
+```{r filter out the NA spectra from phenotypes}
+#adding correctionn by phenotype for the wheat(wave1)
+merged_dt1fb <- merge(merged_dt1, pheno_NA, by= c("Bac", "Ligne", "Colonne"))
+rownames(merged_dt1fb) <- rownames(merged_dt1)
+merged_dt1f <- merged_dt1fb[!is.na(merged_dt1fb$Date_epiaison),]
+
+#adding correctionn by phenotype for the wheat (wave 2)
+merged_dt2fb <- merge(merged_dt2, pheno_NA, by= c("Bac", "Ligne", "Colonne"))
+rownames(merged_dt2fb) <- rownames(merged_dt2)
+merged_dt2f <- merged_dt2fb[!is.na(merged_dt2fb$Date_epiaison),]
+
+#adding correctionn by phenotype for the wheat(wave 3)
+merged_dt3d$rows <- rownames(merged_dt3d)
+merged_dt3fb <- merge(merged_dt3d, pheno_NA, by= c("Bac", "Ligne", "Colonne"))
+rownames(merged_dt3fb) <- merged_dt3fb$rows
+merged_dt3f <- merged_dt3fb[!is.na(merged_dt3fb$Date_epiaison),1:(length(colnames(merged_dt3fb))-1)]
+
+#Redefining the matrixes for  dt1, 2, 3 and dt5
+merged_dt_mat1 <- as.matrix(merged_dt1f[,4:2154])
+merged_dt_mat2 <- as.matrix(merged_dt2f[,4:2154])
+rownames(merged_dt_mat2)<- rownames(merged_dt2f)
+merged_dt_mat3 <- as.matrix(merged_dt3f[,4:2154])
+rownames(merged_dt_mat3)<- rownames(merged_dt3f)
+merged_dt_mat5 <- as.matrix(merged_dt5b[,1:2151])
+
+```
+
+In the following block, the spectra undergo a first round of pre-processing: smoothing, SNV (Standard Normal Variate), first and second derivative (der1 and der2) then SNV + smoothing and SNV+der1.
+
+```{r pre-processing on phenotype filtered wheat + adjusted afalfa spectra}
+# Standard Normal Variate (SNV) : correction multiplicative et additive (centrage et réduction ligne par ligne)
+merged_dt_mat1_SNV=as.data.frame(t(scale(t(merged_dt_mat1))))
+merged_dt_mat2_SNV=as.data.frame(t(scale(t(merged_dt_mat2))))
+merged_dt_mat3_SNV=as.data.frame(t(scale(t(merged_dt_mat3))))
+merged_dt_mat4_SNV=as.data.frame(t(scale(t(merged_dt_mat4))))
+merged_dt_mat5_SNV=as.data.frame(t(scale(t(merged_dt_mat5))))
+merged_dt_mat6_SNV=as.data.frame(t(scale(t(merged_dt_mat6))))
+
+#smoothing
+smooth1 <- t(apply(merged_dt_mat1, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 0)))
+colnames(smooth1)=colnames(merged_dt_mat1)
+smooth1=as.data.frame(smooth1)
+
+smooth2 <- t(apply(merged_dt_mat2, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 0)))
+colnames(smooth2)=colnames(merged_dt_mat2)
+smooth2=as.data.frame(smooth2)
+
+smooth3 <- t(apply(merged_dt_mat3, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 0)))
+colnames(smooth3)=colnames(merged_dt_mat3)
+smooth3=as.data.frame(smooth3)
+
+smooth4 <- t(apply(merged_dt_mat4, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 0)))
+colnames(smooth4)=colnames(merged_dt_mat4)
+smooth4=as.data.frame(smooth4)
+
+smooth5 <- t(apply(merged_dt_mat5, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 0)))
+colnames(smooth5)=colnames(merged_dt_mat5)
+smooth5=as.data.frame(smooth5)
+
+smooth6 <- t(apply(merged_dt_mat6, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 0)))
+colnames(smooth6)=colnames(merged_dt_mat6)
+smooth6=as.data.frame(smooth6)
+
+#der1
+der1_1 <- t(apply(merged_dt_mat1, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 1)))
+colnames(der1_1)=colnames(merged_dt_mat1)
+der1_1=as.data.frame(der1_1)
+
+der1_2 <- t(apply(merged_dt_mat2, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 1)))
+colnames(der1_2)=colnames(merged_dt_mat2)
+der1_2=as.data.frame(der1_2)
+
+der1_3 <- t(apply(merged_dt_mat3, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 1)))
+colnames(der1_3)=colnames(merged_dt_mat3)
+der1_3=as.data.frame(der1_3)
+
+der1_4 <- t(apply(merged_dt_mat4, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 1)))
+colnames(der1_4)=colnames(merged_dt_mat4)
+der1_4=as.data.frame(der1_4)
+
+der1_5 <- t(apply(merged_dt_mat5, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 1)))
+colnames(der1_5)=colnames(merged_dt_mat5)
+der1_5=as.data.frame(der1_5)
+
+der1_6 <- t(apply(merged_dt_mat6, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 1)))
+colnames(der1_6)=colnames(merged_dt_mat6)
+der1_6=as.data.frame(der1_6)
+
+#der2
+der2_1 <- t(apply(merged_dt_mat1, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 2)))
+colnames(der2_1)=colnames(merged_dt_mat1)
+der2_1=as.data.frame(der2_1)
+
+der2_2 <- t(apply(merged_dt_mat2, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 2)))
+colnames(der2_2)=colnames(merged_dt_mat2)
+der2_2=as.data.frame(der2_2)
+
+der2_3 <- t(apply(merged_dt_mat3, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 2)))
+colnames(der2_3)=colnames(merged_dt_mat3)
+der2_3=as.data.frame(der2_3)
+
+der2_4 <- t(apply(merged_dt_mat4, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 2)))
+colnames(der2_4)=colnames(merged_dt_mat4)
+der2_4=as.data.frame(der2_4)
+
+der2_5 <- t(apply(merged_dt_mat5, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 2)))
+colnames(der2_5)=colnames(merged_dt_mat5)
+der2_5=as.data.frame(der2_5)
+
+der2_6 <- t(apply(merged_dt_mat6, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 2)))
+colnames(der2_6)=colnames(merged_dt_mat6)
+der2_6=as.data.frame(der2_6)
+
+#SNV_smoothed
+SNV_sm_1 <- t(apply(merged_dt_mat1_SNV, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 0)))
+colnames(SNV_sm_1)=colnames(merged_dt_mat1_SNV)
+SNV_sm_1=as.data.frame(SNV_sm_1)
+
+SNV_sm_2 <- t(apply(merged_dt_mat2_SNV, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 0)))
+colnames(SNV_sm_2)=colnames(merged_dt_mat2_SNV)
+SNV_sm_2=as.data.frame(SNV_sm_2)
+
+SNV_sm_3 <- t(apply(merged_dt_mat3_SNV, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 0)))
+colnames(SNV_sm_3)=colnames(merged_dt_mat3_SNV)
+SNV_sm_3=as.data.frame(SNV_sm_3)
+
+SNV_sm_4 <- t(apply(merged_dt_mat4_SNV, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 0)))
+colnames(SNV_sm_4)=colnames(merged_dt_mat4_SNV)
+SNV_sm_4=as.data.frame(SNV_sm_4)
+
+SNV_sm_5 <- t(apply(merged_dt_mat5_SNV, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 0)))
+colnames(SNV_sm_5)=colnames(merged_dt_mat5_SNV)
+SNV_sm_5=as.data.frame(SNV_sm_5)
+
+SNV_sm_6 <- t(apply(merged_dt_mat6_SNV, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 0)))
+colnames(SNV_sm_6)=colnames(merged_dt_mat6_SNV)
+SNV_sm_6=as.data.frame(SNV_sm_6)
+
+#SNV_der1
+SNV_der1_1 <- t(apply(merged_dt_mat1_SNV, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 1)))
+colnames(SNV_der1_1)=colnames(merged_dt_mat1_SNV)
+SNV_der1_1=as.data.frame(SNV_der1_1)
+
+SNV_der1_2 <- t(apply(merged_dt_mat2_SNV, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 1)))
+colnames(SNV_der1_2)=colnames(merged_dt_mat2_SNV)
+SNV_der1_2=as.data.frame(SNV_der1_2)
+
+SNV_der1_3 <- t(apply(merged_dt_mat3_SNV, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 1)))
+colnames(SNV_der1_3)=colnames(merged_dt_mat3_SNV)
+SNV_der1_3=as.data.frame(SNV_der1_3)
+
+SNV_der1_4 <- t(apply(merged_dt_mat4_SNV, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 1)))
+colnames(SNV_der1_4)=colnames(merged_dt_mat4_SNV)
+SNV_der1_4=as.data.frame(SNV_der1_4)
+
+SNV_der1_5 <- t(apply(merged_dt_mat5_SNV, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 1)))
+colnames(SNV_der1_5)=colnames(merged_dt_mat5_SNV)
+SNV_der1_5=as.data.frame(SNV_der1_5)
+
+SNV_der1_6 <- t(apply(merged_dt_mat6_SNV, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 1)))
+colnames(SNV_der1_6)=colnames(merged_dt_mat6_SNV)
+SNV_der1_6=as.data.frame(SNV_der1_6)
+
+#création d'une liste des spectres non triés
+filtered_once <- list(merged_dt1, merged_dt2,merged_dt3, merged_dt4,merged_dt5, merged_dt6, smooth1, smooth2,smooth3,smooth4,smooth5,smooth6, merged_dt_mat1_SNV, merged_dt_mat2_SNV, merged_dt_mat3_SNV, merged_dt_mat4_SNV, merged_dt_mat5_SNV, merged_dt_mat6_SNV, der1_1, der1_2,der1_3, der1_4, der1_5, der1_6, der2_1, der2_2, der2_3, der2_4, der2_5, der2_6, SNV_sm_1, SNV_sm_2,SNV_sm_3, SNV_sm_4, SNV_sm_5, SNV_sm_6, SNV_der1_1, SNV_der1_2,SNV_der1_3, SNV_der1_4, SNV_der1_5, SNV_der1_6)
+names(unfiltered) <- c("raw_ble1", "raw_ble2", "raw_ble3", "raw_luz1", "raw_luz2", "raw_luz3", "smooth_ble1", "smooth_ble2", "smooth_ble3", "smooth_luz1", "smooth_luz2", "smooth_luz3", "SNV_ble1", "SNV_ble2", "SNV_ble3", "SNV_luz1", "SNV_luz2", "SNV_luz3", "der1_ble1", "der1_ble2", "der1_ble3", "der1_luz1", "der1_luz2", "der1_luz3", "der2_ble1", "der2_ble2", "der2_ble3", "der2_luz1", "der2_luz2", "der2_luz3", "SNVsm_ble1", "SNVsm_ble2", "SNVsm_ble3", "SNVsm_luz1", "SNVsm_luz2", "SNVsm_luz3", "SNVd1_ble1", "SNVd1_ble2", "SNVd1_ble3", "SNVd1_luz1", "SNVd1_luz2", "SNVd1_luz3" )
+saveRDS(filtered_once, "Filtered_once_merged_spectra.rds")
+```
+
+```{r spectra visualisation}
+#change just the filenames to plot different ones
+
+matplot(as.numeric(colnames(merged_dt3d)[]), 
+        t(merged_dt3d), 
+        type = "l", 
+        lty = 1, 
+        col = rainbow(nrow(merged_dt3d)),
+        xlab = "Longueur d'onde (nm)", 
+        ylab = "Réflectance", 
+        main = "Spectres NIRS vague1 bruts")
+
+matplot(as.numeric(colnames(merged_dt4)[]), 
+        t(merged_dt4), 
+        type = "l", 
+        lty = 1, 
+        col = rainbow(nrow(merged_dt4)),
+        xlab = "Longueur d'onde (nm)", 
+        ylab = "Réflectance", 
+        main = "Spectres NIRS vague3 luz bruts")
+
+matplot(as.numeric(colnames(merged_dt5b)[]), 
+        t(merged_dt5b), 
+        type = "l", 
+        lty = 1, 
+        col = rainbow(nrow(merged_dt5b)),
+        xlab = "Longueur d'onde (nm)", 
+        ylab = "Réflectance", 
+        main = "Spectres NIRS vague2 luz bruts")
+
+matplot(as.numeric(colnames(merged_dt6)[]), 
+        t(merged_dt6), 
+        type = "l", 
+        lty = 1, 
+        col = rainbow(nrow(merged_dt6)),
+        xlab = "Longueur d'onde (nm)", 
+        ylab = "Réflectance", 
+        main = "Spectres NIRS vague3 luz bruts")
+
+
+```
+
+In the following two block and on the basis of the pre-processed spectra, we filter out the blank and outlier spectra. We are using the first derivative of the spectra in order to do so. In the raw spectra, a normal leaf spectrum varies and has a sharp upward curve around 600 to 800nm. In the first derivative, this results in a large value because of the large variation. Abnormal spectra are usually flat between these wavelengths. Thus, they should have a small value between these wavelengths when derived once. Therefore, we use the mean value of the derived spectra between 600 and 800nm. The spectra that have a low mean value are assigned "NOPE" for the "test" value, others get assigned "OK".
+This criterion is used in a DAPC analysis. This analysis allows us to separate our spectra by performing a PCA and then using a predefined group (in our case "test"). What was found by DAPC to be in the outlier group was filtered out. The resulting dataset is what was used in the rest of the script.
+
+In our case, the second round of filtering didn't yield any additional spectra to filter out for wave 1. thus, the new filtered dataset is no different from the matrix defined after filtering using phenotypes.
+
+```{r Second round of filtering: from the spectra that are left}
+# Sélection des spectres "anormaux" : ceux dont la réflectance moyenne entre 600 et 800 nm est trop faible 
+
+a1=which(rowMeans(SNV_der1_1[,((600-350):(800-350))])<0.007)
+a2=which(rowMeans(SNV_der1_2[,((600-350):(800-350))])<0.007)
+a3=which(rowMeans(SNV_der1_3[,((600-350):(800-350))])<0.007)
+a4=which(rowMeans(SNV_der1_4[,((600-350):(800-350))])<0.007)
+a5=which(rowMeans(SNV_der1_5[,((600-350):(800-350))])<0.007)
+a6=which(rowMeans(SNV_der1_6[,((600-350):(800-350))])<0.007)
+
+
+
+matplot(as.numeric(colnames(merged_dt4)[]), 
+        t(merged_dt4[a4,]), 
+        type = "l", 
+        lty = 1, 
+        col = rainbow(nrow(merged_dt4)),
+        xlab = "Longueur d'onde (nm)", 
+        ylab = "Dérivée de la réflectance", 
+        main = "Spectres NIRS suspects plats et grosse der debut")
+
+# Ajout d'une colonne pour annoter les spectres comme "OK" ou "NOPE"
+SNV_der1test1=as.data.frame(SNV_der1_1) # il ne reste pas de spectres apres premier filtre...
+SNV_der1test1$test="OK"
+SNV_der1test1[a1,"test"]="NOPE"
+
+SNV_der1test2=as.data.frame(SNV_der1_2)
+SNV_der1test2$test="OK"
+SNV_der1test2[a2,"test"]="NOPE"
+SNV_der1test2 <- SNV_der1test2[1:4075,]
+
+SNV_der1test3=as.data.frame(SNV_der1_3)
+SNV_der1test3$test="OK"
+SNV_der1test3[a3,"test"]="NOPE"
+
+SNV_der1test4=as.data.frame(SNV_der1_4)
+SNV_der1test4$test="OK"
+SNV_der1test4[a4,"test"]="NOPE"
+
+SNV_der1test5=as.data.frame(SNV_der1_5)
+SNV_der1test5$test="OK"
+SNV_der1test5[a5,"test"]="NOPE"
+
+SNV_der1test6=as.data.frame(SNV_der1_6)
+SNV_der1test6$test="OK"
+SNV_der1test6[a6,"test"]="NOPE"
+#DAPC en plus: discrimination sur spectres pour trouver d'autres suspects
+
+# Analyse discriminante après PCA (DAPC)
+dapc_res1 <- dapc(SNV_der1test1[,-c(1:200,2152:ncol(SNV_der1test1))], grp = SNV_der1test1[,2152], n.pca = 20, n.da = 2)
+scatter(dapc_res1, posi.da = "bottomright", bg = "white", pch = 20, cstar = 2, scree.da = FALSE)
+
+dapc_res2 <- dapc(SNV_der1test2[,-c(1:200,2152:ncol(SNV_der1test2))], grp = SNV_der1test2[,2152], n.pca = 20, n.da = 2)
+scatter(dapc_res2, posi.da = "bottomright", bg = "white", pch = 20, cstar = 2, scree.da = FALSE)
+
+dapc_res3 <- dapc(SNV_der1test3[,-c(1:200,2152:ncol(SNV_der1test3))], grp = SNV_der1test3[,2152], n.pca = 20, n.da = 2)
+scatter(dapc_res3, posi.da = "bottomright", bg = "white", pch = 20, cstar = 2, scree.da = FALSE)
+
+dapc_res4 <- dapc(SNV_der1test4[,-c(1:200,2152:ncol(SNV_der1test4))], grp = SNV_der1test4[,2152], n.pca = 20, n.da = 2)
+scatter(dapc_res4, posi.da = "bottomright", bg = "white", pch = 20, cstar = 2, scree.da = FALSE)
+
+dapc_res5 <- dapc(SNV_der1test5[,-c(1:200,2152:ncol(SNV_der1test5))], grp = SNV_der1test5[,2152], n.pca = 20, n.da = 2)
+scatter(dapc_res5, posi.da = "bottomright", bg = "white", pch = 20, cstar = 2, scree.da = FALSE)
+
+dapc_res6 <- dapc(SNV_der1test6[,-c(1:200,2152:ncol(SNV_der1test6))], grp = SNV_der1test6[,2152], n.pca = 20, n.da = 2)
+scatter(dapc_res6, posi.da = "bottomright", bg = "white", pch = 20, cstar = 2, scree.da = FALSE)
+
+# Intégration des coordonnées discriminantes dans le tableau
+SNV_der1test1=cbind(SNV_der1test1,dapc_res1$ind.coord)
+a_1=which(SNV_der1test1$LD1<quantile(SNV_der1test1[SNV_der1test1$test=="OK","LD1"],0.001))
+
+SNV_der1test2=cbind(SNV_der1test2,dapc_res2$ind.coord)
+a_2=which(SNV_der1test2$LD1<quantile(SNV_der1test2[SNV_der1test2$test=="OK","LD1"],0.001))
+
+SNV_der1test3=cbind(SNV_der1test3,dapc_res3$ind.coord)
+a_3=which(SNV_der1test3$LD1<quantile(SNV_der1test3[SNV_der1test3$test=="OK","LD1"],0.001))
+
+SNV_der1test4=cbind(SNV_der1test4,dapc_res4$ind.coord)
+a_4=which(SNV_der1test4$LD1<quantile(SNV_der1test4[SNV_der1test4$test=="OK","LD1"],0.001))
+
+SNV_der1test5=cbind(SNV_der1test5,dapc_res5$ind.coord)
+a_5=which(SNV_der1test5$LD1<quantile(SNV_der1test5[SNV_der1test5$test=="OK","LD1"],0.001))
+
+SNV_der1test6=cbind(SNV_der1test6,dapc_res6$ind.coord)
+a_6=which(SNV_der1test6$LD1<quantile(SNV_der1test6[SNV_der1test6$test=="OK","LD1"],0.001))
+
+#Visualisation des spectres considérés comme très aberrants
+matplot(as.numeric(colnames(merged_dt1)), t(merged_dt1[a_1,]), 
+        type = "l", 
+        lty = 1, 
+        col = rainbow(nrow(merged_dt1)),
+        xlab = "Longueur d'onde (nm)", 
+        ylab = "Réflectance", 
+        main = "Spectres NIRS suspects post DAPC vague 1")
+
+matplot(as.numeric(colnames(merged_dt2)), 
+        t(merged_dt2[a_2,]), 
+        type = "l", 
+        lty = 1, 
+        col = rainbow(nrow(merged_dt2)),
+        xlab = "Longueur d'onde (nm)", 
+        ylab = "Réflectance", 
+        main = "Spectres NIRS suspects post DAPC vague 2")
+```
+
+```{r dataset filtering}
+#filter spectral datasets according to what we found
+#wave 1
+merged_dt1f=as.data.frame(merged_dt_mat1)
+smooth_1f=as.data.frame(smooth1)
+rownames(smooth_1f)=rownames(merged_dt1f)
+der1_1f=as.data.frame(der1_1)
+rownames(der1_1f) <- rownames(merged_dt1)
+der2_1f=as.data.frame(der2_1)
+rownames(der2_1f) <- rownames(merged_dt1f)
+
+#wave 2
+merged_dt2f=as.data.frame(merged_dt_mat2[-a_2,])
+smooth_2f=as.data.frame(smooth2[-a_2,])
+rownames(smooth_2f) <- rownames(merged_dt2f)
+der1_2f=as.data.frame(der1_2[-a_2,])
+rownames(der1_2f) <- rownames(merged_dt2f)
+der2_2f=as.data.frame(der2_2[-a_2,])
+rownames(der2_2f) <- rownames(merged_dt2f)
+
+#wave 3
+merged_dt3f=as.data.frame(merged_dt_mat3[-a_3,])
+smooth_3f=as.data.frame(smooth3[-a_3,])
+rownames(smooth_3f) <- rownames(merged_dt3f)
+der1_3f=as.data.frame(der1_3[-a_3,])
+rownames(der1_3f) <- rownames(merged_dt3f)
+der2_3f=as.data.frame(der2_3[-a_3,])
+rownames(der2_3f) <- rownames(merged_dt3f)
+
+#wave 4
+merged_dt4f=as.data.frame(merged_dt_mat4[-a_4,])
+smooth_4f=as.data.frame(smooth4[-a_4,])
+der1_4f=as.data.frame(der1_4[-a_4,])
+der2_4f=as.data.frame(der2_4[-a_4,])
+
+#wave 5
+merged_dt5f=as.data.frame(merged_dt_mat5[-a_5,])
+smooth_5f=as.data.frame(smooth5[-a_5,])
+der1_5f=as.data.frame(der1_5[-a_5,])
+der2_5f=as.data.frame(der2_5[-a_5,])
+
+#wave 6
+merged_dt6f=as.data.frame(merged_dt_mat6[-a_6,])
+smooth_6f=as.data.frame(smooth6[-a_6,])
+der1_6f=as.data.frame(der1_6[-a_6,])
+der2_6f=as.data.frame(der2_6[-a_6,]) 
+
+
+```
+
+Once the spectra have been filtered, the preprocessing is redone on SNV since the calculations depend on the values stored in the spectral matrix. There is no need to redo the others since they don't have this condition within the calculation method. They have been simply filtered as the raw files have been.
+
+```{r recalculate SNV on filtered spectra + derivatives on SNV}
+#SNV on raw filtered 
+SNV_1f <- t(scale(t(merged_dt1f[,4:2154])))
+colnames(SNV_1f)=colnames(merged_dt1f[,4:2154])
+SNV_1f<- as.data.frame(SNV_1f)
+rownames(SNV_1f) <- rownames(merged_dt1f)
+
+SNV_2f <- t(scale(t(merged_dt2f)))
+colnames(SNV_2f)=colnames(merged_dt2f)
+SNV_2f<- as.data.frame(SNV_2f)
+rownames(SNV_2f) <- rownames(merged_dt2f)
+
+SNV_3f <- t(scale(t(merged_dt3f)))
+colnames(SNV_3f)=colnames(merged_dt3f)
+SNV_3f<- as.data.frame(SNV_3f)
+rownames(SNV_3f) <- rownames(merged_dt3f)
+
+SNV_4f <- t(scale(t(merged_dt4f)))
+colnames(SNV_4f)=colnames(merged_dt4f)
+SNV_4f<- as.data.frame(SNV_4f)
+
+SNV_5f <- t(scale(t(merged_dt5f)))
+colnames(SNV_5f)=colnames(merged_dt5f)
+SNV_5f<- as.data.frame(SNV_5f)
+
+SNV_6f <- t(scale(t(merged_dt6f)))
+colnames(SNV_6f)=colnames(merged_dt6f)
+SNV_6f<- as.data.frame(SNV_6f)
+
+#smoothing on SNV filtered
+SNV_sm1f <- t(apply(SNV_1f, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 0)))
+colnames(SNV_sm1f)=colnames(merged_dt1f[,4:2154])
+SNV_sm1f<- as.data.frame(SNV_sm1f)
+rownames(SNV_sm1f) <- rownames(merged_dt1f)
+
+SNV_sm2f <- t(apply(SNV_2f, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 0)))
+colnames(SNV_sm2f)=colnames(merged_dt2f)
+SNV_sm2f<- as.data.frame(SNV_sm2f)
+rownames(SNV_sm2f) <- rownames(merged_dt2f)
+
+SNV_sm3f <- t(apply(SNV_3f, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 0)))
+colnames(SNV_sm3f)=colnames(merged_dt3f)
+SNV_sm3f<- as.data.frame(SNV_sm3f)
+rownames(SNV_sm3f) <- rownames(merged_dt3f)
+
+SNV_sm4f <- t(apply(SNV_4f, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 0)))
+colnames(SNV_sm4f)=colnames(merged_dt4f)
+SNV_sm4f<- as.data.frame(SNV_sm4f)
+
+SNV_sm5f <- t(apply(SNV_5f, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 0)))
+colnames(SNV_sm5f)=colnames(merged_dt5f)
+SNV_sm5f<- as.data.frame(SNV_sm5f)
+
+SNV_sm6f <- t(apply(SNV_6f, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 0)))
+colnames(SNV_sm6f)=colnames(merged_dt6f)
+SNV_sm6f<- as.data.frame(SNV_sm6f)
+
+
+#der1 on SNV filtered
+SNV_der1_1f <- t(apply(SNV_1f, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 1)))
+colnames(SNV_der1_1f)=colnames(merged_dt1f[,4:2154])
+SNV_der1_1f<- as.data.frame(SNV_der1_1f)
+rownames(SNV_der1_1f) <- rownames(merged_dt1f)
+
+SNV_der1_2f <- t(apply(SNV_2f, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 1)))
+colnames(SNV_der1_2f)=colnames(merged_dt2f)
+SNV_der1_2f<- as.data.frame(SNV_der1_2f)
+rownames(SNV_der1_2f) <- rownames(merged_dt2f)
+
+SNV_der1_3f <- t(apply(SNV_3f, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 1)))
+colnames(SNV_der1_3f)=colnames(merged_dt3f)
+SNV_der1_3f<- as.data.frame(SNV_der1_3f)
+rownames(SNV_der1_3f) <- rownames(merged_dt3f)
+
+SNV_der1_4f <- t(apply(SNV_4f, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 1)))
+colnames(SNV_der1_4f)=colnames(merged_dt4f)
+SNV_der1_4f<- as.data.frame(SNV_der1_4f)
+
+SNV_der1_5f <- t(apply(SNV_5f, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 1)))
+colnames(SNV_der1_5f)=colnames(merged_dt5f)
+SNV_der1_5f<- as.data.frame(SNV_der1_5f)
+
+SNV_der1_6f <- t(apply(SNV_6f, 1, function(y) sgolayfilt(y, p = 2, n = 9, m = 1)))
+colnames(SNV_der1_6f)=colnames(merged_dt6f)
+SNV_der1_6f<- as.data.frame(SNV_der1_6f)
+
+```
+
+```{r try this visualisation of the filtered spectra}
+matplot(as.numeric(colnames(merged_dt1f)), 
+        t(merged_dt1f), 
+        type = "l", 
+        lty = 1, 
+        col = rainbow(nrow(merged_dt1f)),
+        xlab = "Longueur d'onde (nm)", 
+        ylab = "Réflectance", 
+        main = "Spectres NIRS bruts post DAPC vague 1")
+
+```
+
+The position data were added again to the final spectra since the calculations have been done on matrices that didn't have these columns. Each block corresponds to a wave.
+```{r adding Bac Ligne Colonne to the spectra, wave 1}
+##Raw#####
+#adding the "Bac" column
+merged_dt1f[grep(pattern = "luz",rownames(merged_dt1f)),"Bac"]=str_split(str_split(rownames(merged_dt1f[grep(pattern = "luz",rownames(merged_dt1f)),]),"luz_bac",simplify = T)[,2],"_",simplify = T)[,1]
+merged_dt1f[grep(pattern = "ble",rownames(merged_dt1f)),"Bac"]=str_split(str_split(rownames(merged_dt1f[grep(pattern = "ble",rownames(merged_dt1f)),]),"ble_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+merged_dt1f$Colonne=str_split(str_split(rownames(merged_dt1f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+merged_dt1f$Ligne=as.factor(str_sub(str_split(rownames(merged_dt1f),"_",simplify = T)[,6],-2,-1))
+levels(merged_dt1f$Ligne)<-1:16
+
+##smoothed #####
+#adding the "Bac" column
+smooth_1f[grep(pattern = "luz",rownames(smooth_1f)),"Bac"]=str_split(str_split(rownames(smooth_1f[grep(pattern = "luz",rownames(smooth_1f)),]),"luz_bac",simplify = T)[,2],"_",simplify = T)[,1]
+smooth_1f[grep(pattern = "ble",rownames(smooth_1f)),"Bac"]=str_split(str_split(rownames(smooth_1f[grep(pattern = "ble",rownames(smooth_1f)),]),"ble_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+smooth_1f$Colonne=str_split(str_split(rownames(smooth_1f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+smooth_1f$Ligne=as.factor(str_sub(str_split(rownames(smooth_1f),"_",simplify = T)[,6],-2,-1))
+levels(smooth_1f$Ligne)<-1:16
+
+##der1 #####
+#adding the "Bac" column
+der1_1f[grep(pattern = "luz",rownames(der1_1f)),"Bac"]=str_split(str_split(rownames(der1_1f[grep(pattern = "luz",rownames(der1_1f)),]),"luz_bac",simplify = T)[,2],"_",simplify = T)[,1]
+der1_1f[grep(pattern = "ble",rownames(der1_1f)),"Bac"]=str_split(str_split(rownames(der1_1f[grep(pattern = "ble",rownames(der1_1f)),]),"ble_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+der1_1f$Colonne=str_split(str_split(rownames(der1_1f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+der1_1f$Ligne=as.factor(str_sub(str_split(rownames(der1_1f),"_",simplify = T)[,6],-2,-1))
+levels(der1_1f$Ligne)<-1:16
+
+##der2 #####
+#adding the "Bac" column
+der2_1f[grep(pattern = "luz",rownames(der2_1f)),"Bac"]=str_split(str_split(rownames(der2_1f[grep(pattern = "luz",rownames(der2_1f)),]),"luz_bac",simplify = T)[,2],"_",simplify = T)[,1]
+der2_1f[grep(pattern = "ble",rownames(der2_1f)),"Bac"]=str_split(str_split(rownames(der2_1f[grep(pattern = "ble",rownames(der2_1f)),]),"ble_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+der2_1f$Colonne=str_split(str_split(rownames(der2_1f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+der2_1f$Ligne=as.factor(str_sub(str_split(rownames(der2_1f),"_",simplify = T)[,6],-2,-1))
+levels(der2_1f$Ligne)<-1:16
+
+##SNV #####
+#adding the "Bac" column
+SNV_1f[grep(pattern = "luz",rownames(SNV_1f)),"Bac"]=str_split(str_split(rownames(SNV_1f[grep(pattern = "luz",rownames(SNV_1f)),]),"luz_bac",simplify = T)[,2],"_",simplify = T)[,1]
+SNV_1f[grep(pattern = "ble",rownames(SNV_1f)),"Bac"]=str_split(str_split(rownames(SNV_1f[grep(pattern = "ble",rownames(SNV_1f)),]),"ble_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+SNV_1f$Colonne=str_split(str_split(rownames(SNV_1f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+SNV_1f$Ligne=as.factor(str_sub(str_split(rownames(SNV_1f),"_",simplify = T)[,6],-2,-1))
+levels(SNV_1f$Ligne)<-1:16
+
+##SNV smoothed #####
+#adding the "Bac" column
+SNV_sm1f[grep(pattern = "luz",rownames(SNV_sm1f)),"Bac"]=str_split(str_split(rownames(SNV_sm1f[grep(pattern = "luz",rownames(SNV_sm1f)),]),"luz_bac",simplify = T)[,2],"_",simplify = T)[,1]
+SNV_sm1f[grep(pattern = "ble",rownames(SNV_sm1f)),"Bac"]=str_split(str_split(rownames(SNV_sm1f[grep(pattern = "ble",rownames(SNV_sm1f)),]),"ble_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+SNV_sm1f$Colonne=str_split(str_split(rownames(SNV_sm1f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+SNV_sm1f$Ligne=as.factor(str_sub(str_split(rownames(SNV_sm1f),"_",simplify = T)[,6],-2,-1))
+levels(SNV_sm1f$Ligne)<-1:16
+
+##SNV der1 #####
+#adding the "Bac" column
+SNV_der1_1f[grep(pattern = "luz",rownames(SNV_der1_1f)),"Bac"]=str_split(str_split(rownames(SNV_der1_1f[grep(pattern = "luz",rownames(SNV_der1_1f)),]),"luz_bac",simplify = T)[,2],"_",simplify = T)[,1]
+SNV_der1_1f[grep(pattern = "ble",rownames(SNV_der1_1f)),"Bac"]=str_split(str_split(rownames(SNV_der1_1f[grep(pattern = "ble",rownames(SNV_der1_1f)),]),"ble_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+SNV_der1_1f$Colonne=str_split(str_split(rownames(SNV_der1_1f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+SNV_der1_1f$Ligne=as.factor(str_sub(str_split(rownames(SNV_der1_1f),"_",simplify = T)[,6],-2,-1))
+levels(SNV_der1_1f$Ligne)<-1:16
+```
+
+```{r adding Bac Ligne Colonne to the spectra, wave 2}
+##Raw#####
+#adding the "Bac" column
+merged_dt2f[grep(pattern = "luz",rownames(merged_dt2f)),"Bac"]=str_split(str_split(rownames(merged_dt2f[grep(pattern = "luz",rownames(merged_dt2f)),]),"luz2_bac",simplify = T)[,2],"_",simplify = T)[,1]
+merged_dt2f[grep(pattern = "ble",rownames(merged_dt2f)),"Bac"]=str_split(str_split(rownames(merged_dt2f[grep(pattern = "ble",rownames(merged_dt2f)),]),"ble2_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+merged_dt2f$Colonne=str_split(str_split(rownames(merged_dt2f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+merged_dt2f$Ligne=as.factor(str_sub(str_split(rownames(merged_dt2f),"_",simplify = T)[,6],-2,-1))
+levels(merged_dt2f$Ligne)<-1:16
+
+##smoothed #####
+#adding the "Bac" column
+smooth_2f[grep(pattern = "luz",rownames(smooth_2f)),"Bac"]=str_split(str_split(rownames(smooth_2f[grep(pattern = "luz",rownames(smooth_2f)),]),"luz2_bac",simplify = T)[,2],"_",simplify = T)[,1]
+smooth_2f[grep(pattern = "ble",rownames(smooth_2f)),"Bac"]=str_split(str_split(rownames(smooth_2f[grep(pattern = "ble",rownames(smooth_2f)),]),"ble2_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+smooth_2f$Colonne=str_split(str_split(rownames(smooth_2f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+smooth_2f$Ligne=as.factor(str_sub(str_split(rownames(smooth_2f),"_",simplify = T)[,6],-2,-1))
+levels(smooth_2f$Ligne)<-1:16
+
+##der1 #####
+#adding the "Bac" column
+der1_2f[grep(pattern = "luz",rownames(der1_2f)),"Bac"]=str_split(str_split(rownames(der1_2f[grep(pattern = "luz",rownames(der1_2f)),]),"luz2_bac",simplify = T)[,2],"_",simplify = T)[,1]
+der1_2f[grep(pattern = "ble",rownames(der1_2f)),"Bac"]=str_split(str_split(rownames(der1_2f[grep(pattern = "ble",rownames(der1_2f)),]),"ble2_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+der1_2f$Colonne=str_split(str_split(rownames(der1_2f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+der1_2f$Ligne=as.factor(str_sub(str_split(rownames(der1_2f),"_",simplify = T)[,6],-2,-1))
+levels(der1_2f$Ligne)<-1:16
+
+##der2 #####
+#adding the "Bac" column
+der2_2f[grep(pattern = "luz",rownames(der2_2f)),"Bac"]=str_split(str_split(rownames(der2_2f[grep(pattern = "luz",rownames(der2_2f)),]),"luz2_bac",simplify = T)[,2],"_",simplify = T)[,1]
+der2_2f[grep(pattern = "ble",rownames(der2_2f)),"Bac"]=str_split(str_split(rownames(der2_2f[grep(pattern = "ble",rownames(der2_2f)),]),"ble2_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+der2_2f$Colonne=str_split(str_split(rownames(der2_2f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+der2_2f$Ligne=as.factor(str_sub(str_split(rownames(der2_2f),"_",simplify = T)[,6],-2,-1))
+levels(der2_2f$Ligne)<-1:16
+
+##SNV #####
+#adding the "Bac" column
+SNV_2f[grep(pattern = "luz",rownames(SNV_2f)),"Bac"]=str_split(str_split(rownames(SNV_2f[grep(pattern = "luz",rownames(SNV_2f)),]),"luz2_bac",simplify = T)[,2],"_",simplify = T)[,1]
+SNV_2f[grep(pattern = "ble",rownames(SNV_2f)),"Bac"]=str_split(str_split(rownames(SNV_2f[grep(pattern = "ble",rownames(SNV_2f)),]),"ble2_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+SNV_2f$Colonne=str_split(str_split(rownames(SNV_2f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+SNV_2f$Ligne=as.factor(str_sub(str_split(rownames(SNV_2f),"_",simplify = T)[,6],-2,-1))
+levels(SNV_2f$Ligne)<-1:16
+
+##SNV smoothed #####
+#adding the "Bac" column
+SNV_sm2f[grep(pattern = "luz",rownames(SNV_sm2f)),"Bac"]=str_split(str_split(rownames(SNV_sm2f[grep(pattern = "luz",rownames(SNV_sm2f)),]),"luz2_bac",simplify = T)[,2],"_",simplify = T)[,1]
+SNV_sm2f[grep(pattern = "ble",rownames(SNV_sm2f)),"Bac"]=str_split(str_split(rownames(SNV_sm2f[grep(pattern = "ble",rownames(SNV_sm2f)),]),"ble2_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+SNV_sm2f$Colonne=str_split(str_split(rownames(SNV_sm2f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+SNV_sm2f$Ligne=as.factor(str_sub(str_split(rownames(SNV_sm2f),"_",simplify = T)[,6],-2,-1))
+levels(SNV_sm2f$Ligne)<-1:16
+
+##SNV der1 #####
+#adding the "Bac" column
+SNV_der1_2f[grep(pattern = "luz",rownames(SNV_der1_2f)),"Bac"]=str_split(str_split(rownames(SNV_der1_2f[grep(pattern = "luz",rownames(SNV_der1_2f)),]),"luz2_bac",simplify = T)[,2],"_",simplify = T)[,1]
+SNV_der1_2f[grep(pattern = "ble",rownames(SNV_der1_2f)),"Bac"]=str_split(str_split(rownames(SNV_der1_2f[grep(pattern = "ble",rownames(SNV_der1_2f)),]),"ble2_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+SNV_der1_2f$Colonne=str_split(str_split(rownames(SNV_der1_2f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+SNV_der1_2f$Ligne=as.factor(str_sub(str_split(rownames(SNV_der1_2f),"_",simplify = T)[,6],-2,-1))
+levels(SNV_der1_2f$Ligne)<-1:16
+```
+
+```{r adding Bac Ligne Colonne to the spectra, wave 3}
+#adding the "Bac" column
+merged_dt3f[grep(pattern = "luz",rownames(merged_dt3f)),"Bac"]=str_split(str_split(rownames(merged_dt3f[grep(pattern = "luz",rownames(merged_dt3f)),]),"luz3_bac",simplify = T)[,2],"_",simplify = T)[,1]
+merged_dt3f[grep(pattern = "ble",rownames(merged_dt3f)),"Bac"]=str_split(str_split(rownames(merged_dt3f[grep(pattern = "ble",rownames(merged_dt3f)),]),"ble3_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+merged_dt3f$Colonne=str_split(str_split(rownames(merged_dt3f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+merged_dt3f$Ligne=as.factor(str_sub(str_split(rownames(merged_dt3f),"_",simplify = T)[,6],-2,-1))
+levels(merged_dt3f$Ligne)<-1:16
+
+##smoothed #####
+#adding the "Bac" column
+smooth_3f[grep(pattern = "luz",rownames(smooth_3f)),"Bac"]=str_split(str_split(rownames(smooth_3f[grep(pattern = "luz",rownames(smooth_3f)),]),"luz3_bac",simplify = T)[,2],"_",simplify = T)[,1]
+smooth_3f[grep(pattern = "ble",rownames(smooth_3f)),"Bac"]=str_split(str_split(rownames(smooth_3f[grep(pattern = "ble",rownames(smooth_3f)),]),"ble3_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+smooth_3f$Colonne=str_split(str_split(rownames(smooth_3f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+smooth_3f$Ligne=as.factor(str_sub(str_split(rownames(smooth_3f),"_",simplify = T)[,6],-2,-1))
+levels(smooth_3f$Ligne)<-1:16
+
+##der1 #####
+#adding the "Bac" column
+der1_3f[grep(pattern = "luz",rownames(der1_3f)),"Bac"]=str_split(str_split(rownames(der1_3f[grep(pattern = "luz",rownames(der1_3f)),]),"luz3_bac",simplify = T)[,2],"_",simplify = T)[,1]
+der1_3f[grep(pattern = "ble",rownames(der1_3f)),"Bac"]=str_split(str_split(rownames(der1_3f[grep(pattern = "ble",rownames(der1_3f)),]),"ble3_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+der1_3f$Colonne=str_split(str_split(rownames(der1_3f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+der1_3f$Ligne=as.factor(str_sub(str_split(rownames(der1_3f),"_",simplify = T)[,6],-2,-1))
+levels(der1_3f$Ligne)<-1:16
+
+##der2 #####
+#adding the "Bac" column
+der2_3f[grep(pattern = "luz",rownames(der2_3f)),"Bac"]=str_split(str_split(rownames(der2_3f[grep(pattern = "luz",rownames(der2_3f)),]),"luz3_bac",simplify = T)[,2],"_",simplify = T)[,1]
+der2_3f[grep(pattern = "ble",rownames(der2_3f)),"Bac"]=str_split(str_split(rownames(der2_3f[grep(pattern = "ble",rownames(der2_3f)),]),"ble3_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+der2_3f$Colonne=str_split(str_split(rownames(der2_3f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+der2_3f$Ligne=as.factor(str_sub(str_split(rownames(der2_3f),"_",simplify = T)[,6],-2,-1))
+levels(der2_3f$Ligne)<-1:16
+
+##SNV #####
+#adding the "Bac" column
+SNV_3f[grep(pattern = "luz",rownames(SNV_3f)),"Bac"]=str_split(str_split(rownames(SNV_3f[grep(pattern = "luz",rownames(SNV_3f)),]),"luz3_bac",simplify = T)[,2],"_",simplify = T)[,1]
+SNV_3f[grep(pattern = "ble",rownames(SNV_3f)),"Bac"]=str_split(str_split(rownames(SNV_3f[grep(pattern = "ble",rownames(SNV_3f)),]),"ble3_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+SNV_3f$Colonne=str_split(str_split(rownames(SNV_3f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+SNV_3f$Ligne=as.factor(str_sub(str_split(rownames(SNV_3f),"_",simplify = T)[,6],-2,-1))
+levels(SNV_3f$Ligne)<-1:16
+
+##SNV smoothed #####
+#adding the "Bac" column
+SNV_sm3f[grep(pattern = "luz",rownames(SNV_sm3f)),"Bac"]=str_split(str_split(rownames(SNV_sm3f[grep(pattern = "luz",rownames(SNV_sm3f)),]),"luz3_bac",simplify = T)[,2],"_",simplify = T)[,1]
+SNV_sm3f[grep(pattern = "ble",rownames(SNV_sm3f)),"Bac"]=str_split(str_split(rownames(SNV_sm3f[grep(pattern = "ble",rownames(SNV_sm3f)),]),"ble3_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+SNV_sm3f$Colonne=str_split(str_split(rownames(SNV_sm3f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+SNV_sm3f$Ligne=as.factor(str_sub(str_split(rownames(SNV_sm3f),"_",simplify = T)[,6],-2,-1))
+levels(SNV_sm3f$Ligne)<-1:16
+
+##SNV der1 #####
+#adding the "Bac" column
+SNV_der1_3f[grep(pattern = "luz",rownames(SNV_der1_3f)),"Bac"]=str_split(str_split(rownames(SNV_der1_3f[grep(pattern = "luz",rownames(SNV_der1_3f)),]),"luz3_bac",simplify = T)[,2],"_",simplify = T)[,1]
+SNV_der1_3f[grep(pattern = "ble",rownames(SNV_der1_3f)),"Bac"]=str_split(str_split(rownames(SNV_der1_3f[grep(pattern = "ble",rownames(SNV_der1_3f)),]),"ble3_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+SNV_der1_3f$Colonne=str_split(str_split(rownames(SNV_der1_3f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+SNV_der1_3f$Ligne=as.factor(str_sub(str_split(rownames(SNV_der1_3f),"_",simplify = T)[,6],-2,-1))
+levels(SNV_der1_3f$Ligne)<-1:16
+```
+
+```{r adding Bac Ligne Colonne to the spectra, luz wave 1}
+#adding the "Bac" column
+merged_dt4f[grep(pattern = "luz",rownames(merged_dt4f)),"Bac"]=str_split(str_split(rownames(merged_dt4f[grep(pattern = "luz",rownames(merged_dt4f)),]),"seche_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+rownames(merged_dt4f)=str_replace_all(rownames(merged_dt4f),pattern = "luzerne_bac",replacement = "luzerne_seche_bac")
+merged_dt4f$Colonne=str_split(str_split(rownames(merged_dt4f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+merged_dt4f$Ligne=as.factor(str_sub(str_split(rownames(merged_dt4f),"_",simplify = T)[,7],-2,-1))
+levels(merged_dt4f$Ligne)<-1:16
+
+##smoothed #####
+#adding the "Bac" column
+smooth_4f[grep(pattern = "luz",rownames(smooth_4f)),"Bac"]=str_split(str_split(rownames(smooth_4f[grep(pattern = "luz",rownames(smooth_4f)),]),"seche_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+smooth_4f$Colonne=str_split(str_split(rownames(smooth_4f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+rownames(smooth_4f)=str_replace_all(rownames(smooth_4f),pattern = "luzerne_bac",replacement = "luzerne_seche_bac")
+smooth_4f$Ligne=as.factor(str_sub(str_split(rownames(smooth_4f),"_",simplify = T)[,7],-2,-1))
+levels(smooth_4f$Ligne)<-1:16
+
+##der1 #####
+#adding the "Bac" column
+der1_4f[grep(pattern = "luz",rownames(der1_4f)),"Bac"]=str_split(str_split(rownames(der1_4f[grep(pattern = "luz",rownames(der1_4f)),]),"seche_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+der1_4f$Colonne=str_split(str_split(rownames(der1_4f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+rownames(der1_4f)=str_replace_all(rownames(der1_4f),pattern = "luzerne_bac",replacement = "luzerne_seche_bac")
+der1_4f$Ligne=as.factor(str_sub(str_split(rownames(der1_4f),"_",simplify = T)[,7],-2,-1))
+levels(der1_4f$Ligne)<-1:16
+
+##der2 #####
+#adding the "Bac" column
+der2_4f[grep(pattern = "luz",rownames(der2_4f)),"Bac"]=str_split(str_split(rownames(der2_4f[grep(pattern = "luz",rownames(der2_4f)),]),"seche_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+der2_4f$Colonne=str_split(str_split(rownames(der2_4f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+rownames(der2_4f)=str_replace_all(rownames(der2_4f),pattern = "luzerne_bac",replacement = "luzerne_seche_bac")
+der2_4f$Ligne=as.factor(str_sub(str_split(rownames(der2_4f),"_",simplify = T)[,7],-2,-1))
+levels(der2_4f$Ligne)<-1:16
+
+##SNV #####
+#adding the "Bac" column
+SNV_4f[grep(pattern = "luz",rownames(SNV_4f)),"Bac"]=str_split(str_split(rownames(SNV_4f[grep(pattern = "luz",rownames(SNV_4f)),]),"seche_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+SNV_4f$Colonne=str_split(str_split(rownames(SNV_4f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+rownames(SNV_4f)=str_replace_all(rownames(SNV_4f),pattern = "luzerne_bac",replacement = "luzerne_seche_bac")
+SNV_4f$Ligne=as.factor(str_sub(str_split(rownames(SNV_4f),"_",simplify = T)[,7],-2,-1))
+levels(SNV_4f$Ligne)<-1:16
+
+##SNV smoothed #####
+#adding the "Bac" column
+SNV_sm4f[grep(pattern = "luz",rownames(SNV_sm4f)),"Bac"]=str_split(str_split(rownames(SNV_sm4f[grep(pattern = "luz",rownames(SNV_sm4f)),]),"seche_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+SNV_sm4f$Colonne=str_split(str_split(rownames(SNV_sm4f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+rownames(SNV_sm4f)=str_replace_all(rownames(SNV_sm4f),pattern = "luzerne_bac",replacement = "luzerne_seche_bac")
+SNV_sm4f$Ligne=as.factor(str_sub(str_split(rownames(SNV_sm4f),"_",simplify = T)[,7],-2,-1))
+levels(SNV_sm4f$Ligne)<-1:16
+
+##SNV der1 #####
+#adding the "Bac" column
+SNV_der1_4f[grep(pattern = "luz",rownames(SNV_der1_4f)),"Bac"]=str_split(str_split(rownames(SNV_der1_4f[grep(pattern = "luz",rownames(SNV_der1_4f)),]),"seche_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+SNV_der1_4f$Colonne=str_split(str_split(rownames(SNV_der1_4f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+rownames(SNV_der1_4f)=str_replace_all(rownames(SNV_der1_4f),pattern = "luzerne_bac",replacement = "luzerne_seche_bac")
+SNV_der1_4f$Ligne=as.factor(str_sub(str_split(rownames(SNV_der1_4f),"_",simplify = T)[,7],-2,-1))
+levels(SNV_der1_4f$Ligne)<-1:16
+```
+
+```{r adding Bac Ligne Colonne to the spectra, luz wave 2}
+#adding the "Bac" column
+merged_dt5f[grep(pattern = "luz",rownames(merged_dt5f)),"Bac"]=str_split(str_split(rownames(merged_dt5f[grep(pattern = "luz",rownames(merged_dt5f)),]),"seches2_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+merged_dt5f$Colonne=str_split(str_split(rownames(merged_dt5f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+merged_dt5f$Ligne=as.factor(str_sub(str_split(rownames(merged_dt5f),"_",simplify = T)[,7],-2,-1))
+levels(merged_dt5f$Ligne)<-1:16
+
+##smoothed #####
+#adding the "Bac" column
+smooth_5f[grep(pattern = "luz",rownames(smooth_5f)),"Bac"]=str_split(str_split(rownames(smooth_5f[grep(pattern = "luz",rownames(smooth_5f)),]),"seches2_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+smooth_5f$Colonne=str_split(str_split(rownames(smooth_5f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+smooth_5f$Ligne=as.factor(str_sub(str_split(rownames(smooth_5f),"_",simplify = T)[,7],-2,-1))
+levels(smooth_5f$Ligne)<-1:16
+
+##der1 #####
+#adding the "Bac" column
+der1_5f[grep(pattern = "luz",rownames(der1_5f)),"Bac"]=str_split(str_split(rownames(der1_5f[grep(pattern = "luz",rownames(der1_5f)),]),"seches2_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+der1_5f$Colonne=str_split(str_split(rownames(der1_5f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+der1_5f$Ligne=as.factor(str_sub(str_split(rownames(der1_5f),"_",simplify = T)[,7],-2,-1))
+levels(der1_5f$Ligne)<-1:16
+
+##der2 #####
+#adding the "Bac" column
+der2_5f[grep(pattern = "luz",rownames(der2_5f)),"Bac"]=str_split(str_split(rownames(der2_5f[grep(pattern = "luz",rownames(der2_5f)),]),"seches2_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+der2_5f$Colonne=str_split(str_split(rownames(der2_5f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+der2_5f$Ligne=as.factor(str_sub(str_split(rownames(der2_5f),"_",simplify = T)[,7],-2,-1))
+levels(der2_5f$Ligne)<-1:16
+
+##SNV #####
+#adding the "Bac" column
+SNV_5f[grep(pattern = "luz",rownames(SNV_5f)),"Bac"]=str_split(str_split(rownames(SNV_5f[grep(pattern = "luz",rownames(SNV_5f)),]),"seches2_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+SNV_5f$Colonne=str_split(str_split(rownames(SNV_5f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+SNV_5f$Ligne=as.factor(str_sub(str_split(rownames(SNV_5f),"_",simplify = T)[,7],-2,-1))
+levels(SNV_5f$Ligne)<-1:16
+
+##SNV smoothed #####
+#adding the "Bac" column
+SNV_sm5f[grep(pattern = "luz",rownames(SNV_sm5f)),"Bac"]=str_split(str_split(rownames(SNV_sm5f[grep(pattern = "luz",rownames(SNV_sm5f)),]),"seches2_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+SNV_sm5f$Colonne=str_split(str_split(rownames(SNV_sm5f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+SNV_sm5f$Ligne=as.factor(str_sub(str_split(rownames(SNV_sm5f),"_",simplify = T)[,7],-2,-1))
+levels(SNV_sm5f$Ligne)<-1:16
+
+##SNV der1 #####
+#adding the "Bac" column
+SNV_der1_5f[grep(pattern = "luz",rownames(SNV_der1_5f)),"Bac"]=str_split(str_split(rownames(SNV_der1_5f[grep(pattern = "luz",rownames(SNV_der1_5f)),]),"seches2_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+SNV_der1_5f$Colonne=str_split(str_split(rownames(SNV_der1_5f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+SNV_der1_5f$Ligne=as.factor(str_sub(str_split(rownames(SNV_der1_5f),"_",simplify = T)[,7],-2,-1))
+levels(SNV_der1_5f$Ligne)<-1:16
+```
+
+```{r adding Bac Ligne Colonne to the spectra, luz wave 3}
+#adding the "Bac" column
+rownames(merged_dt6f)=str_replace_all(rownames(merged_dt6f),pattern = "seche3",replacement = "seches3")
+rownames(merged_dt6f)=str_replace_all(rownames(merged_dt6f),pattern = "__",replacement = "_")
+rownames(merged_dt6f)=str_replace_all(rownames(merged_dt6f),pattern = "seches",replacement = "seches3")
+
+merged_dt6f[grep(pattern = "luz",rownames(merged_dt6f)),"Bac"]=str_split(str_split(rownames(merged_dt6f[grep(pattern = "luz",rownames(merged_dt6f)),]),"seches3_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+merged_dt6f$Colonne=str_split(str_split(rownames(merged_dt6f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+merged_dt6f$Ligne=as.factor(str_sub(str_split(rownames(merged_dt6f),"_",simplify = T)[,7],-2,-1))
+merged_dt6b <- merged_dt6f[which(merged_dt6f$Ligne != "2)"),]
+merged_dt6b$Ligne <- as.numeric(merged_dt6b$Ligne)
+merged_dt6b <- merged_dt6b[which(merged_dt6b$Ligne<16),]
+merged_dt6f <- merged_dt6b
+levels(merged_dt6f$Ligne)<-1:16
+
+##smoothed #####
+#adding the "Bac" column
+rownames(smooth_6f)=str_replace_all(rownames(smooth_6f),pattern = "seche3",replacement = "seches3")
+rownames(smooth_6f)=str_replace_all(rownames(smooth_6f),pattern = "__",replacement = "_")
+rownames(smooth_6f)=str_replace_all(rownames(smooth_6f),pattern = "seches",replacement = "seches3")
+smooth_6f[grep(pattern = "luz",rownames(smooth_6f)),"Bac"]=str_split(str_split(rownames(smooth_6f[grep(pattern = "luz",rownames(smooth_6f)),]),"seches3_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+smooth_6f$Colonne=str_split(str_split(rownames(smooth_6f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+smooth_6f$Ligne=as.factor(str_sub(str_split(rownames(smooth_6f),"_",simplify = T)[,7],-2,-1))
+merged_dt6b <- smooth_6f[which(smooth_6f$Ligne != "2)"),]
+merged_dt6b$Ligne <- as.numeric(merged_dt6b$Ligne)
+merged_dt6b <- merged_dt6b[which(merged_dt6b$Ligne<16),]
+smooth_6f <- merged_dt6b
+levels(smooth_6f$Ligne)<-1:16
+
+##der1 #####
+#adding the "Bac" column
+rownames(der1_6f)=str_replace_all(rownames(der1_6f),pattern = "seche3",replacement = "seches3")
+rownames(der1_6f)=str_replace_all(rownames(der1_6f),pattern = "__",replacement = "_")
+rownames(der1_6f)=str_replace_all(rownames(der1_6f),pattern = "seches",replacement = "seches3")
+der1_6f[grep(pattern = "luz",rownames(der1_6f)),"Bac"]=str_split(str_split(rownames(der1_6f[grep(pattern = "luz",rownames(der1_6f)),]),"seches3_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+der1_6f$Colonne=str_split(str_split(rownames(der1_6f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+der1_6f$Ligne=as.factor(str_sub(str_split(rownames(der1_6f),"_",simplify = T)[,7],-2,-1))
+merged_dt6b <- der1_6f[which(der1_6f$Ligne != "2)"),]
+merged_dt6b$Ligne <- as.numeric(merged_dt6b$Ligne)
+merged_dt6b <- merged_dt6b[which(merged_dt6b$Ligne<16),]
+der1_6f <- merged_dt6b
+levels(der1_6f$Ligne)<-1:16
+
+##der2 #####
+#adding the "Bac" column
+rownames(der2_6f)=str_replace_all(rownames(der2_6f),pattern = "seche3",replacement = "seches3")
+rownames(der2_6f)=str_replace_all(rownames(der2_6f),pattern = "__",replacement = "_")
+rownames(der2_6f)=str_replace_all(rownames(der2_6f),pattern = "seches",replacement = "seches3")
+der2_6f[grep(pattern = "luz",rownames(der2_6f)),"Bac"]=str_split(str_split(rownames(der2_6f[grep(pattern = "luz",rownames(der2_6f)),]),"seches3_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+der2_6f$Colonne=str_split(str_split(rownames(der2_6f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+der2_6f$Ligne=as.factor(str_sub(str_split(rownames(der2_6f),"_",simplify = T)[,7],-2,-1))
+merged_dt6b <- der2_6f[which(der2_6f$Ligne != "2)"),]
+merged_dt6b$Ligne <- as.numeric(merged_dt6b$Ligne)
+merged_dt6b <- merged_dt6b[which(merged_dt6b$Ligne<16),]
+der2_6f <- merged_dt6b
+levels(der2_6f$Ligne)<-1:16
+
+##SNV #####
+#adding the "Bac" column
+rownames(SNV_6f)=str_replace_all(rownames(SNV_6f),pattern = "seche3",replacement = "seches3")
+rownames(SNV_6f)=str_replace_all(rownames(SNV_6f),pattern = "__",replacement = "_")
+rownames(SNV_6f)=str_replace_all(rownames(SNV_6f),pattern = "seches",replacement = "seches3")
+SNV_6f[grep(pattern = "luz",rownames(SNV_6f)),"Bac"]=str_split(str_split(rownames(SNV_6f[grep(pattern = "luz",rownames(SNV_6f)),]),"seches3_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+SNV_6f$Colonne=str_split(str_split(rownames(SNV_6f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+SNV_6f$Ligne=as.factor(str_sub(str_split(rownames(SNV_6f),"_",simplify = T)[,7],-2,-1))
+merged_dt6b <- SNV_6f[which(SNV_6f$Ligne != "2)"),]
+merged_dt6b$Ligne <- as.numeric(merged_dt6b$Ligne)
+merged_dt6b <- merged_dt6b[which(merged_dt6b$Ligne<16),]
+SNV_6f <- merged_dt6b
+levels(SNV_6f$Ligne)<-1:16
+
+##SNV smoothed #####
+#adding the "Bac" column
+rownames(SNV_sm6f)=str_replace_all(rownames(SNV_sm6f),pattern = "seche3",replacement = "seches3")
+rownames(SNV_sm6f)=str_replace_all(rownames(SNV_sm6f),pattern = "__",replacement = "_")
+rownames(SNV_sm6f)=str_replace_all(rownames(SNV_sm6f),pattern = "seches",replacement = "seches3")
+SNV_sm6f[grep(pattern = "luz",rownames(SNV_sm6f)),"Bac"]=str_split(str_split(rownames(SNV_sm6f[grep(pattern = "luz",rownames(SNV_sm6f)),]),"seches3_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+SNV_sm6f$Colonne=str_split(str_split(rownames(SNV_sm6f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+SNV_sm6f$Ligne=as.factor(str_sub(str_split(rownames(SNV_sm6f),"_",simplify = T)[,7],-2,-1))
+merged_dt6b <- SNV_sm6f[which(SNV_sm6f$Ligne != "2)"),]
+merged_dt6b$Ligne <- as.numeric(merged_dt6b$Ligne)
+merged_dt6b <- merged_dt6b[which(merged_dt6b$Ligne<16),]
+SNV_sm6f <- merged_dt6b
+levels(SNV_sm6f$Ligne)<-1:16
+
+##SNV der1 #####
+#adding the "Bac" column
+rownames(SNV_der1_6f)=str_replace_all(rownames(SNV_der1_6f),pattern = "seche3",replacement = "seches3")
+rownames(SNV_der1_6f)=str_replace_all(rownames(SNV_der1_6f),pattern = "__",replacement = "_")
+rownames(SNV_der1_6f)=str_replace_all(rownames(SNV_der1_6f),pattern = "secheS",replacement = "seches3")
+SNV_der1_6f[grep(pattern = "luz",rownames(SNV_der1_6f)),"Bac"]=str_split(str_split(rownames(SNV_der1_6f[grep(pattern = "luz",rownames(SNV_der1_6f)),]),"seches3_bac",simplify = T)[,2],"_",simplify = T)[,1]
+
+#adding the "Ligne" and "Colonne" columns
+SNV_der1_6f$Colonne=str_split(str_split(rownames(SNV_der1_6f),"colonne",simplify = T)[,2],"_",simplify = T)[,1]
+SNV_der1_6f$Ligne=as.factor(str_sub(str_split(rownames(SNV_der1_6f),"_",simplify = T)[,7],-2,-1))
+merged_dt6b <- SNV_der1_6f[which(SNV_der1_6f$Ligne != "2)"),]
+merged_dt6b$Ligne <- as.numeric(merged_dt6b$Ligne)
+merged_dt6b <- merged_dt6b[which(merged_dt6b$Ligne<16),]
+SNV_der1_6f <- merged_dt6b
+levels(SNV_der1_6f$Ligne)<-1:16
+```
+
+The spectral files were compiled into lists and saved as .rds files. They have then been moved manually to the right directory for subsequent analysis. 
+
+```{r saving the spectra}
+NIRS_1 <- list(merged_dt1f, smooth_1f, SNV_1f, der1_1f, der2_1f, SNV_sm1f, SNV_der1_1f)
+names(NIRS_1) <- c("raw","smoothed", "SNV", "der1", "der2", "SNV_sm", "SNV_der1")
+saveRDS(NIRS_1, "NIRS_EPO_03_13.rds")
+
+NIRS_2 <- list(merged_dt2f, smooth_2f, SNV_2f, der1_2f, der2_2f, SNV_sm2f, SNV_der1_2f)
+names(NIRS_2) <- c("raw","smoothed", "SNV", "der1", "der2", "SNV_sm", "SNV_der1")
+saveRDS(NIRS_2, "NIRS_EPO_04_01.rds")
+
+NIRS_3 <- list(merged_dt3f, smooth_3f, SNV_3f, der1_3f, der2_3f, SNV_sm3f, SNV_der1_3f)
+names(NIRS_3) <- c("raw","smoothed", "SNV", "der1", "der2", "SNV_sm", "SNV_der1")
+saveRDS(NIRS_3, "NIRS_EPO_05_20.rds")
+
+NIRS_4<- list(merged_dt4f, smooth_4f, SNV_4f, der1_4f, der2_4f, SNV_sm4f, SNV_der1_4f)
+names(NIRS_4) <- c("raw","smoothed", "SNV", "der1", "der2", "SNV_sm", "SNV_der1")
+saveRDS(NIRS_4, "NIRS_luz_fauche_1.rds")
+
+NIRS_5 <- list(merged_dt5f, smooth_5f, SNV_5f, der1_5f, der2_5f, SNV_sm5f, SNV_der1_5f)
+names(NIRS_5) <- c("raw","smoothed", "SNV", "der1", "der2", "SNV_sm", "SNV_der1")
+saveRDS(NIRS_5, "NIRS_luz_fauche_2.rds")
+
+NIRS_6 <- list(merged_dt6f, smooth_6f, SNV_6f, der1_6f, der2_6f, SNV_sm6f, SNV_der1_6f)
+names(NIRS_6) <- c("raw","smoothed", "SNV", "der1", "der2", "SNV_sm", "SNV_der1")
+saveRDS(NIRS_6, "NIRS_luz_fauche_3.rds")
+
+```
+
+
+
